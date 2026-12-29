@@ -187,7 +187,12 @@ def build_targets(scores, gross=GROSS, threshold=THRESHOLD):
 
 def fetch_marks():
     """Mark prices and size decimals from Hyperliquid (public)."""
-    status, meta = curl_json(HL, {"type": "metaAndAssetCtxs"})
+    status, meta = None, None
+    for attempt in range(4):  # public read: safe to retry, incl. 429
+        status, meta = curl_json(HL, {"type": "metaAndAssetCtxs"})
+        if status == 200 and isinstance(meta, list):
+            break
+        time.sleep(5 * (attempt + 1))
     if status != 200 or not isinstance(meta, list):
         raise RuntimeError(f"hyperliquid meta HTTP {status}")
     universe, ctxs = meta[0]["universe"], meta[1]
@@ -208,16 +213,27 @@ def fetch_market():
     for asset in ASSETS:
         if asset not in marks:
             continue
-        status, candles = curl_json(HL, {
-            "type": "candleSnapshot",
-            "req": {"coin": asset, "interval": "1h",
-                    "startTime": start, "endTime": end}})
-        if status != 200 or not isinstance(candles, list):
+        candles = None
+        for attempt in range(3):  # public read: safe to retry
+            status, body = curl_json(HL, {
+                "type": "candleSnapshot",
+                "req": {"coin": asset, "interval": "1h",
+                        "startTime": start, "endTime": end}})
+            if status == 200 and isinstance(body, list):
+                candles = body
+                break
+            time.sleep(2 * (attempt + 1))
+        if candles is None:
             continue
         closes = [float(c["c"]) for c in candles]
         got = trend_score(closes)
         if got:
             scores[asset] = got
+    if len(scores) < 8:
+        # Never trade a basket ranked on a partial universe; the next
+        # 30-minute cycle retries the rebalance.
+        raise RuntimeError(f"only {len(scores)} of {len(ASSETS)} "
+                           "assets scored; skipping rebalance")
     return marks, sz_dec, scores
 
 
@@ -341,6 +357,7 @@ def run_cycle(args, now=None):
             state["lock_reason"] = reason
             log({"event": "daily_lock", "reason": reason,
                  "day_ret": round(day_ret, 5), "equity": equity})
+    save_state(args.state, state)  # day anchor/lock durable before trading
 
     if flatten or state["locked"]:
         targets = {}
