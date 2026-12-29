@@ -7,9 +7,10 @@ so variance is taxed hard and one deep-red day costs more than several
 green days earn. Two consequences drive the design:
 
 1. **Shape the daily distribution, not just the signal.** A daily lock
-   (bank +1.8%, stop -0.7%, give back 45% of a >= +1.2% peak, then flat
-   for the rest of the UTC day) truncates both tails asymmetrically.
-   In backtest, removing the lock entirely turned +16% into -49%.
+   (bank +0.8%, stop -0.4%, then flat for the rest of the UTC day)
+   truncates both tails asymmetrically. In backtest on the venue's
+   ten perpetuals, removing the lock entirely turned +2.6% into
+   -57.5%.
 2. **Moderate gross, diversified names.** The live leaderboard's first
    hours were dominated by concentrated single-name momentum (mostly
    ZEC) at high gross — that wins the first partial split and then has
@@ -18,9 +19,11 @@ green days earn. Two consequences drive the design:
 
 ## Signal
 
-- Universe: 18 liquid Hyperliquid perpetuals (BTC, ETH, SOL, HYPE, ZEC,
-  XRP, DOGE, NEAR, LINK, SUI, LTC, AAVE, UNI, TAO, ENA, ADA, BCH, WIF),
-  traded as `<BASE>-PERP.HYPERLIQUID`, `asset_class: "crypto"`.
+- Universe: the ten Hyperliquid perpetuals the venue actually lists
+  (AAVE, BTC, DOGE, ETH, HYPE, NEAR, SOL, UNI, XRP, ZEC; verified via
+  `GET /v1/instruments`), traded as `<BASE>-PERP.HYPERLIQUID`,
+  `asset_class: "crypto"`. A wider first draft was refused
+  `unknown_symbol` for names like BCH/LTC and was cut to this list.
 - Score: `0.4*t(6h) + 0.4*t(24h) + 0.2*t(72h)` where `t(h)` is the
   h-hour log return divided by hourly vol (72h) times sqrt(h).
 - Basket: long top 3 / short bottom 2 with |score| > 0.8,
@@ -43,20 +46,22 @@ lock checked hourly (live: every 30 minutes), 98 scored days.
 
 | variant | total | day mu | day sd | worst day | MPPM10 | wk median | wk > par |
 |---|---|---|---|---|---|---|---|
-| gross 1.8, thr 0.8, rebal 12h, lock +1.8/-0.7 (chosen) | +18.3% | +0.185% | 1.63% | -4.31% | +0.208 | +0.307 | 51% |
-| gross 1.8, thr 0.8, rebal 12h, lock +1.2/-0.6 | +16.0% | +0.163% | 1.55% | -4.31% | +0.173 | +0.077 | 51% |
-| gross 1.5, thr 0.8, rebal 12h, lock +0.8/-0.4 | +11.8% | +0.121% | 1.14% | -3.59% | +0.207 | +0.163 | 52% |
-| gross 2.4, thr 0.8, rebal 12h, lock +1.2/-0.6 | +16.8% | +0.175% | 1.80% | -5.75% | +0.055 | +0.060 | 50% |
-| gross 1.8, thr 1.0, rebal 12h, lock +1.2/-0.6 | -1.9% | -0.011% | 1.26% | -4.31% | -0.322 | -0.568 | 32% |
-| gross 1.8, thr 0.8, rebal 6h, lock +1.2/-0.6 | +4.5% | +0.059% | 1.69% | -4.31% | -0.275 | -0.689 | 40% |
-| chosen params, no daily lock | -49.3% | -0.657% | 2.58% | -9.96% | -3.782 | -4.158 | 17% |
+| gross 1.8, thr 0.8, rebal 12h, lock +0.8/-0.4 (chosen) | +2.6% | +0.033% | 1.21% | -4.31% | -0.136 | +0.006 | 50% |
+| gross 1.5, thr 0.8, rebal 12h, lock +0.8/-0.4 | +3.1% | +0.037% | 1.04% | -3.59% | -0.056 | -0.002 | 49% |
+| gross 1.8, thr 0.8, rebal 12h, lock +1.2/-0.6 | +6.8% | +0.077% | 1.40% | -4.31% | -0.060 | -0.161 | 48% |
+| gross 1.8, thr 0.8, rebal 12h, lock +1.8/-0.7 | +3.4% | +0.045% | 1.44% | -4.31% | -0.197 | -0.272 | 43% |
+| gross 2.1, thr 0.8, rebal 12h, lock +0.8/-0.4 | +4.9% | +0.058% | 1.38% | -5.03% | -0.121 | +0.022 | 50% |
+| chosen params, no daily lock | -57.5% | -0.834% | 2.59% | -12.73% | -4.546 | -4.345 | 2% |
 
-Split-half for the +1.2/-0.6 lock variant: first 49 days +4.9%
-(MPPM -0.117), last 49 days +10.6% (MPPM +0.466). The chosen cell was
-picked from a grid of a few dozen variants, so its edge is overstated;
-neighbouring cells are mostly near zero. The robust findings are the
-lock (huge effect), slower rebalancing (12h beats 2-6h, fees), and a
-threshold near 0.8 (0.3 trades noise, 1.3 starves). Worst days gap
-through the stop in one crash hour — the lock bounds ordinary days,
-not jumps. Live chunking (18% per 30 minutes) also ramps exposure
-slower than the backtest's instant fills, which cuts both tails a bit.
+Split-half for the +1.8/-0.7 lock variant: first 49 days -1.1%
+(MPPM -0.533), last 49 days +4.6% (MPPM +0.141). The chosen cell was
+picked from a grid of a few dozen variants, so even its near-par
+result is overstated; neighbouring cells are mostly slightly
+negative. The robust findings are the lock (huge effect), slower
+rebalancing (12h beats 2-6h, fees), and a threshold near 0.8 (0.3
+trades noise, 1.3 starves). Worst days gap through the stop in one
+crash hour — the lock bounds ordinary days, not jumps. Live chunking
+(18% per 30 minutes, and the venue's volume cap partially filling
+large orders) also ramps exposure slower than the backtest's instant
+fills, which cuts both tails a bit. First live fills paid 4.5 bps
+fees, close to the 5 bps assumed.
