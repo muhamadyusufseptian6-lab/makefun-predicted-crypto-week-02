@@ -4,10 +4,11 @@ One cycle per invocation (cron every 30 minutes):
 
   1. Read account equity and open positions from predicted.gg.
   2. Daily lock (UTC day): bank the day and flatten when the day is up
-     +1.8%, down -0.7%, or has given back 45% of a peak of at least
-     +1.2%. A locked day stays flat until the next UTC day.
-  3. Otherwise, at most every 12 hours, rebuild the basket: rank 18
-     liquid Hyperliquid perpetuals by a volatility-normalised trend
+     +0.8% or down -0.4%. A locked day stays flat until the next UTC
+     day.
+  3. Otherwise, at most every 12 hours, rebuild the basket: rank the
+     ten Hyperliquid perpetuals the venue lists by a
+     volatility-normalised trend
      score (6h/24h/72h), go long the top 3 and short the bottom 2 when
      |score| > 0.8, inverse-volatility weighted, gross 1.8x equity,
      single name capped at 0.60x equity.
@@ -44,9 +45,11 @@ from datetime import datetime, timezone
 
 API = "https://api.predicted.gg"
 HL = "https://api.hyperliquid.xyz/info"
-ASSETS = ["BTC", "ETH", "SOL", "HYPE", "ZEC", "XRP", "DOGE", "NEAR",
-          "LINK", "SUI", "LTC", "AAVE", "UNI", "TAO", "ENA", "ADA",
-          "BCH", "WIF"]
+# The venue lists exactly these ten Hyperliquid perpetuals
+# (GET /v1/instruments, asset_class=crypto); anything else is refused
+# unknown_symbol, so the universe is this list and nothing wider.
+ASSETS = ["AAVE", "BTC", "DOGE", "ETH", "HYPE", "NEAR", "SOL", "UNI",
+          "XRP", "ZEC"]
 GROSS = 1.8
 NAME_CAP = 0.60          # max |weight| per symbol, fraction of equity
 THRESHOLD = 0.8          # min |trend score| to take a name
@@ -56,8 +59,8 @@ RETRY_EMPTY_SEC = 2 * 3600
 CHUNK = 0.18             # max order notional, fraction of equity
 MIN_TRADE = 0.04         # ignore target deltas below this weight
 MIN_NOTIONAL = 50.0      # USD; flatten orders are exempt
-TP_DAY = 0.018           # bank the day at +1.8%
-SL_DAY = -0.007          # stop the day at -0.7%
+TP_DAY = 0.008           # bank the day at +0.8%
+SL_DAY = -0.004          # stop the day at -0.4%
 GIVEBACK_PEAK = 0.012    # give-back rule arms at +1.2% peak
 GIVEBACK_FRAC = 0.45     # ... and locks after retracing 45% of it
 RACE_START = 1798494840  # 2026-12-28T21:54:00Z
@@ -247,6 +250,21 @@ class Venue:
                 out[asset] = {"qty": qty, "mark": mark, "symbol": symbol}
         return out
 
+    def filled_race_orders(self):
+        """Count filled race orders from the venue (fills land async,
+        so the POST response alone undercounts them)."""
+        status, body = curl_json(f"{API}/v1/orders?limit=200",
+                                 api_key=self.key)
+        if status != 200 or not isinstance(body, dict):
+            return None
+        count = 0
+        for order in body.get("items", []):
+            cid = order.get("client_order_id", "")
+            if cid.startswith("mf1.") and float(
+                    order.get("filled_qty") or 0) > 0:
+                count += 1
+        return count
+
     def place(self, symbol, side, qty, client_order_id, effect):
         payload = {
             "client_order_id": client_order_id,
@@ -305,6 +323,9 @@ def run_cycle(args, now=None):
     account = venue.account()
     equity = float(account["equity"])
     positions = venue.positions()
+    venue_fills = venue.filled_race_orders()
+    if venue_fills is not None:
+        state["fills"] = max(state["fills"], venue_fills)
     today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
     if state["day"] != today:
         state.update(day=today, day_start_equity=equity, day_peak=0.0,
